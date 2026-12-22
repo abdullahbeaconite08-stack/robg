@@ -1,0 +1,13 @@
+# Godot editor cache and generated/imported files
+.godot/
+
+# Exported builds
+/build/
+/exports/
+*.exe
+*.pck
+
+# Operating system / editor clutter
+Thumbs.db
+.DS_Store
+*.tmp
