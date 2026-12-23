@@ -10,15 +10,20 @@ const WEAPONS := [
 ]
 
 var player: TDMUnit
-var camera: Camera3D
+@onready var camera: Camera3D = $Camera3D
 var units: Array[TDMUnit] = []
 var bots: Array[TDMUnit] = []
 var red_score := 0
 var blue_score := 0
 var time_left := ROUND_LENGTH
-var round_live := true
+var round_live := false
 var yaw := 0.0
 var pitch := -0.12
+var smoothed_yaw := 0.0
+var smoothed_pitch := -0.12
+var recoil_pitch := 0.0
+var jump_requested := false
+var animation_clock := 0.0
 var firing := false
 var reloading := false
 var current_weapon := 0
@@ -29,12 +34,21 @@ var reload_left := 0.0
 var bot_fire_times: Dictionary = {}
 var bot_respawn_times: Dictionary = {}
 var player_respawn_left := -1.0
-var hud_score: Label
+var hud_red_score: Label
+var hud_blue_score: Label
+var hud_timer: Label
 var hud_status: Label
 var hud_ammo: Label
 var hud_health: Label
 var hud_feed: Label
 var hud_board: Label
+var start_overlay: Control
+var end_overlay: Control
+var end_title: Label
+var end_subtitle: Label
+var shoot_sfx: AudioStreamPlayer
+var hit_sfx: AudioStreamPlayer
+var death_sfx: AudioStreamPlayer
 var feed_text := ""
 var feed_time := 0.0
 var random := RandomNumberGenerator.new()
@@ -44,17 +58,22 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_build_world()
 	_build_hud()
+	_build_audio()
 	_spawn_teams()
+	start_overlay = _make_overlay("BLOCKFRONT", "5v5 TEAM DEATHMATCH\nRED vs BLUE  •  FIRST TO 40", "START MATCH", _start_match)
+	end_overlay = _make_overlay("MATCH OVER", "", "PLAY AGAIN", _restart_round)
+	end_title = end_overlay.get_node("Panel/Content/Title") as Label
+	end_subtitle = end_overlay.get_node("Panel/Content/Subtitle") as Label
+	end_overlay.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_update_hud()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and player:
-		yaw -= event.relative.x * 0.0025
+		yaw -= event.relative.x * 0.0019
 		pitch = clampf(pitch - event.relative.y * 0.0022, -0.7, 0.48)
-		player.rotation.y = yaw
-		camera.rotation.x = pitch
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		firing = event.pressed
+		firing = event.pressed and round_live
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
@@ -70,12 +89,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud_board.visible = true
 		elif event.keycode == KEY_ENTER and not round_live:
 			_restart_round()
+		elif event.keycode == KEY_SPACE and round_live:
+			jump_requested = true
 	elif event is InputEventKey and not event.pressed and event.keycode == KEY_TAB:
 		hud_board.visible = false
 
 func _physics_process(delta: float) -> void:
 	if not round_live:
 		return
+	animation_clock += delta
 	time_left = maxf(0.0, time_left - delta)
 	if time_left <= 0.0:
 		_end_round("Red" if red_score > blue_score else "Blue" if blue_score > red_score else "Draw")
@@ -101,33 +123,43 @@ func _physics_process(delta: float) -> void:
 	_update_hud()
 
 func _process(_delta: float) -> void:
-	if player and is_instance_valid(player) and player.health > 0:
-		var camera_offset := Vector3(0.0, 2.9, 6.2).rotated(Vector3.UP, yaw)
-		camera.global_position = player.global_position + camera_offset
-		camera.look_at(player.global_position + Vector3(0, 1.7, 0), Vector3.UP)
-		camera.rotate_object_local(Vector3.RIGHT, pitch)
+	if not player or not is_instance_valid(player):
+		return
+	var follow := 1.0 - exp(-_delta * 9.0)
+	smoothed_yaw = lerp_angle(smoothed_yaw, yaw, follow)
+	recoil_pitch = move_toward(recoil_pitch, 0.0, _delta * 0.065)
+	smoothed_pitch = lerpf(smoothed_pitch, clampf(pitch + recoil_pitch, -0.7, 0.48), 1.0 - exp(-_delta * 12.0))
+	player.rotation.y = smoothed_yaw
+	var offset := Vector3(0.0, 2.65, 6.5).rotated(Vector3.UP, smoothed_yaw)
+	var camera_position := player.global_position + offset
+	camera.global_position = camera.global_position.lerp(camera_position, follow)
+	var aim_basis := Basis(Vector3.UP, smoothed_yaw) * Basis(Vector3.RIGHT, smoothed_pitch)
+	camera.global_transform = Transform3D(aim_basis, camera.global_position)
 
 func _build_world() -> void:
-	var world_environment := WorldEnvironment.new()
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.055, 0.075, 0.09)
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.52, 0.57, 0.63)
-	environment.ambient_light_energy = 0.7
-	world_environment.environment = environment
-	add_child(world_environment)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-52, -32, 0)
-	sun.light_energy = 1.4
-	sun.shadow_enabled = true
-	add_child(sun)
-	_add_box("ArenaFloor", Vector3(110, 1, 76), Vector3(0, -0.5, 0), Color(0.23, 0.27, 0.28), true)
-	var wall := Color(0.15, 0.19, 0.21)
+	var floor := _add_box("ArenaFloor", Vector3(110, 1, 76), Vector3(0, -0.5, 0), Color(0.56, 0.61, 0.6), true)
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	noise.frequency = 0.055
+	var ground_texture := NoiseTexture2D.new()
+	ground_texture.width = 256
+	ground_texture.height = 256
+	ground_texture.seamless = true
+	ground_texture.noise = noise
+	var ground_material := StandardMaterial3D.new()
+	ground_material.albedo_color = Color(0.55, 0.62, 0.61)
+	ground_material.albedo_texture = ground_texture
+	ground_material.uv1_scale = Vector3(12, 12, 12)
+	ground_material.roughness = 0.95
+	floor.material_override = ground_material
+	var wall := Color("394750")
 	_add_box("BackWall", Vector3(110, 10, 2), Vector3(0, 5, -38), wall, true)
 	_add_box("FrontWall", Vector3(110, 10, 2), Vector3(0, 5, 38), wall, true)
 	_add_box("LeftWall", Vector3(2, 10, 76), Vector3(-55, 5, 0), wall, true)
 	_add_box("RightWall", Vector3(2, 10, 76), Vector3(55, 5, 0), wall, true)
+	_add_box("RedSpawnStripe", Vector3(1, 0.035, 28), Vector3(-47, 0.025, 0), Color("c9453e"), false)
+	_add_box("BlueSpawnStripe", Vector3(1, 0.035, 28), Vector3(47, 0.025, 0), Color("397dd0"), false)
+	_add_box("CenterLaneMark", Vector3(0.18, 0.035, 62), Vector3(0, 0.025, 0), Color("d9c87a"), false)
 	var covers := [
 		[Vector3(13, 5, 2), Vector3(-25, 2.5, -14)], [Vector3(13, 5, 2), Vector3(25, 2.5, 14)],
 		[Vector3(2, 5, 13), Vector3(-10, 2.5, 0)], [Vector3(2, 5, 13), Vector3(10, 2.5, 0)],
@@ -137,12 +169,14 @@ func _build_world() -> void:
 	]
 	for i in range(covers.size()):
 		var spec: Array = covers[i]
-		_add_box("Container" if i % 3 == 0 else "Cover", spec[0], spec[1], Color(0.45, 0.29, 0.16) if i % 3 == 0 else Color(0.31, 0.36, 0.37), true)
-	camera = Camera3D.new()
-	camera.current = true
-	add_child(camera)
+		var is_container := i % 3 == 0
+		var cover_color := Color("9a6338") if is_container else Color("68787a")
+		_add_box("Container" if is_container else "Cover", spec[0], spec[1], cover_color, true)
+		if is_container:
+			var stripe_size := Vector3(spec[0].x, 0.12, 0.04) if spec[0].x > spec[0].z else Vector3(0.04, 0.12, spec[0].z)
+			_add_box("ContainerStripe", stripe_size, spec[1] + Vector3(0, spec[0].y * 0.34, 0), Color("dfb55b"), false)
 
-func _add_box(label: String, size: Vector3, pos: Vector3, color: Color, collider: bool) -> void:
+func _add_box(label: String, size: Vector3, pos: Vector3, color: Color, collider: bool) -> MeshInstance3D:
 	var mesh_node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
@@ -164,6 +198,7 @@ func _add_box(label: String, size: Vector3, pos: Vector3, color: Color, collider
 		shape_node.shape = shape
 		body.add_child(shape_node)
 		add_child(body)
+	return mesh_node
 
 func _spawn_teams() -> void:
 	player = _create_unit("Red", true, "You", Vector3(-45, 0, 0))
@@ -175,7 +210,7 @@ func _spawn_teams() -> void:
 		_create_unit("Blue", false, "Blue Bot %d" % (i + 1), Vector3(43, 0, z))
 
 func _create_unit(team: String, human: bool, label: String, pos: Vector3) -> TDMUnit:
-	var unit = UnitScene.new()
+	var unit: TDMUnit = UnitScene.new() as TDMUnit
 	unit.configure(team, human, label)
 	unit.position = pos
 	unit.name = label.replace(" ", "")
@@ -198,13 +233,22 @@ func _move_player(delta: float) -> void:
 	input_dir = input_dir.normalized()
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
-	var speed := 8.0 if Input.is_key_pressed(KEY_SHIFT) else 5.4
+	var sprinting := Input.is_key_pressed(KEY_SHIFT)
+	var speed := 8.2 if sprinting else 5.2
 	var move_dir := right * input_dir.x + forward * -input_dir.y
-	player.velocity.x = move_dir.x * speed
-	player.velocity.z = move_dir.z * speed
-	if not player.is_on_floor(): player.velocity.y -= 22.0 * delta
-	elif Input.is_key_pressed(KEY_SPACE): player.velocity.y = 8.0
+	var desired_velocity := move_dir * speed
+	var horizontal := Vector3(player.velocity.x, 0, player.velocity.z)
+	var acceleration := 26.0 if player.is_on_floor() else 8.0
+	horizontal = horizontal.move_toward(desired_velocity, acceleration * delta)
+	player.velocity.x = horizontal.x
+	player.velocity.z = horizontal.z
+	if not player.is_on_floor():
+		player.velocity.y -= 22.0 * delta
+	elif jump_requested:
+		player.velocity.y = 7.8
+	jump_requested = false
 	player.move_and_slide()
+	player.animate_visual(animation_clock, horizontal.length(), sprinting)
 
 func _fire_weapon() -> void:
 	var gun: Dictionary = WEAPONS[current_weapon]
@@ -213,14 +257,20 @@ func _fire_weapon() -> void:
 		return
 	ammo[current_weapon] -= 1
 	fire_cooldown = gun.rate
+	recoil_pitch = minf(recoil_pitch + 0.018, 0.13)
+	yaw += random.randf_range(-0.004, 0.004)
+	_play_tone(shoot_sfx, random.randf_range(105, 145), 0.055, 0.7)
+	_spawn_muzzle_flash(player.muzzle_marker.global_position, "Red")
 	var origin := camera.global_position
 	var direction := -camera.global_transform.basis.z
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * gun.range)
 	query.exclude = [player.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
-		var target = hit.collider
-		if target in units:
+		_spawn_hit_effect(hit.position, "Red" if hit.collider in units else "Neutral")
+		var target := hit.collider as TDMUnit
+		if target != null:
+			_play_tone(hit_sfx, 640.0, 0.07, 0.5)
 			target.apply_damage(gun.damage, player)
 
 func _start_reload() -> void:
@@ -241,24 +291,29 @@ func _select_weapon(index: int) -> void:
 	reloading = false
 
 func _update_bots(delta: float) -> void:
-	var active_bots := bots.duplicate()
-	for bot in active_bots:
+	for bot in bots.duplicate():
 		if not is_instance_valid(bot): continue
 		if bot.health <= 0: continue
 		var target: TDMUnit = _nearest_enemy(bot)
 		if target == null: continue
 		var difference: Vector3 = target.global_position - bot.global_position
 		var distance := difference.length()
-		if distance > 11.0:
-			var direction := Vector3(difference.x, 0, difference.z).normalized()
-			bot.velocity.x = direction.x * 3.2
-			bot.velocity.z = direction.z * 3.2
-			if not bot.is_on_floor(): bot.velocity.y -= 22.0 * delta
-			bot.move_and_slide()
+		var direction := Vector3(difference.x, 0, difference.z).normalized()
+		var target_velocity := direction * 3.15 if distance > 11.0 else Vector3.ZERO
+		var horizontal := Vector3(bot.velocity.x, 0, bot.velocity.z).move_toward(target_velocity, 10.0 * delta)
+		bot.velocity.x = horizontal.x
+		bot.velocity.z = horizontal.z
+		if not bot.is_on_floor():
+			bot.velocity.y -= 22.0 * delta
+		bot.move_and_slide()
+		if direction.length_squared() > 0.01:
+			bot.rotation.y = lerp_angle(bot.rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-delta * 7.0))
+		bot.animate_visual(animation_clock, horizontal.length(), false)
 		var remaining: float = bot_fire_times.get(bot, 1.0) - delta
 		if remaining <= 0:
 			bot_fire_times[bot] = random.randf_range(0.8, 1.5)
-			if distance < 42.0 and random.randf() < 0.63:
+			if distance < 42.0 and random.randf() < 0.63 and _has_line_of_sight(bot, target):
+				_spawn_muzzle_flash(bot.muzzle_marker.global_position, bot.team)
 				target.apply_damage(random.randf_range(8, 17), bot)
 		else:
 			bot_fire_times[bot] = remaining
@@ -270,7 +325,135 @@ func _update_bots(delta: float) -> void:
 				bot.hit_by.clear()
 				bot.set_alive(true)
 				bot.position = Vector3(-43 if bot.team == "Red" else 43, 0, random.randf_range(-24, 24))
+				bot.velocity = Vector3.ZERO
 				bot_respawn_times.erase(bot)
+
+func _has_line_of_sight(shooter: TDMUnit, target: TDMUnit) -> bool:
+	var origin := shooter.global_position + Vector3(0, 1.75, 0)
+	var destination := target.global_position + Vector3(0, 1.5, 0)
+	var query := PhysicsRayQueryParameters3D.create(origin, destination)
+	query.exclude = [shooter.get_rid()]
+	var result := get_world_3d().direct_space_state.intersect_ray(query)
+	return not result.is_empty() and result.collider == target
+
+func _build_audio() -> void:
+	shoot_sfx = _make_audio_player("ShootSFX")
+	hit_sfx = _make_audio_player("HitSFX")
+	death_sfx = _make_audio_player("DeathSFX")
+
+func _make_audio_player(label: String) -> AudioStreamPlayer:
+	var audio := AudioStreamPlayer.new()
+	audio.name = label
+	add_child(audio)
+	return audio
+
+func _play_tone(audio: AudioStreamPlayer, frequency: float, duration: float, volume: float) -> void:
+	if not audio:
+		return
+	var stream := AudioStreamGenerator.new()
+	stream.mix_rate = 22050
+	stream.buffer_length = maxf(0.1, duration + 0.03)
+	audio.stream = stream
+	audio.volume_db = linear_to_db(volume)
+	audio.play()
+	var playback := audio.get_stream_playback() as AudioStreamGeneratorPlayback
+	if not playback:
+		return
+	var frames := PackedVector2Array()
+	var frame_count := int(stream.mix_rate * duration)
+	for i in range(frame_count):
+		var envelope := minf(1.0, float(frame_count - i) / (stream.mix_rate * 0.018))
+		var sample := sin(TAU * frequency * float(i) / stream.mix_rate) * envelope
+		frames.append(Vector2(sample, sample))
+	playback.push_buffer(frames)
+
+func _spawn_muzzle_flash(pos: Vector3, team: String) -> void:
+	var flash_color := Color("ff6245") if team == "Red" else Color("62a9ff")
+	var flash := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.12
+	sphere.height = 0.24
+	sphere.radial_segments = 6
+	sphere.rings = 3
+	flash.mesh = sphere
+	flash.position = pos
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = flash_color
+	material.emission_enabled = true
+	material.emission = flash_color
+	flash.material_override = material
+	add_child(flash)
+	var light := OmniLight3D.new()
+	light.position = pos
+	light.light_color = flash_color
+	light.light_energy = 2.8
+	light.omni_range = 3.5
+	add_child(light)
+	get_tree().create_timer(0.055).timeout.connect(flash.queue_free)
+	get_tree().create_timer(0.07).timeout.connect(light.queue_free)
+
+func _spawn_hit_effect(pos: Vector3, team: String) -> void:
+	var burst := CPUParticles3D.new()
+	burst.position = pos
+	burst.amount = 12
+	burst.lifetime = 0.32
+	burst.one_shot = true
+	burst.explosiveness = 1.0
+	burst.spread = 180.0
+	burst.initial_velocity_min = 1.2
+	burst.initial_velocity_max = 3.4
+	burst.gravity = Vector3(0, -2.0, 0)
+	var process_material := ParticleProcessMaterial.new()
+	process_material.direction = Vector3.UP
+	process_material.spread = 180.0
+	process_material.initial_velocity_min = 1.2
+	process_material.initial_velocity_max = 3.4
+	process_material.gravity = Vector3(0, -2.0, 0)
+	burst.process_material = process_material
+	var particle_mesh := SphereMesh.new()
+	particle_mesh.radius = 0.055
+	particle_mesh.height = 0.11
+	particle_mesh.radial_segments = 5
+	particle_mesh.rings = 3
+	var particle_material := StandardMaterial3D.new()
+	particle_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	particle_material.albedo_color = Color("ff6853") if team == "Red" else Color("7ec0ff")
+	burst.mesh = particle_mesh
+	burst.material_override = particle_material
+	add_child(burst)
+	burst.emitting = true
+	get_tree().create_timer(0.55).timeout.connect(burst.queue_free)
+
+func _spawn_death_effect(pos: Vector3, team: String) -> void:
+	var burst := CPUParticles3D.new()
+	burst.position = pos + Vector3(0, 1.2, 0)
+	burst.amount = 28
+	burst.lifetime = 0.62
+	burst.one_shot = true
+	burst.explosiveness = 1.0
+	var process_material := ParticleProcessMaterial.new()
+	process_material.direction = Vector3.UP
+	process_material.spread = 180.0
+	process_material.initial_velocity_min = 2.0
+	process_material.initial_velocity_max = 5.4
+	process_material.gravity = Vector3(0, -4.5, 0)
+	process_material.scale_min = 0.7
+	process_material.scale_max = 1.3
+	burst.process_material = process_material
+	var particle_mesh := SphereMesh.new()
+	particle_mesh.radius = 0.085
+	particle_mesh.height = 0.17
+	particle_mesh.radial_segments = 5
+	particle_mesh.rings = 3
+	var particle_material := StandardMaterial3D.new()
+	particle_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	particle_material.albedo_color = Color("f26950") if team == "Red" else Color("5ea9fa")
+	burst.mesh = particle_mesh
+	burst.material_override = particle_material
+	add_child(burst)
+	burst.emitting = true
+	get_tree().create_timer(1.0).timeout.connect(burst.queue_free)
 
 func _nearest_enemy(unit: TDMUnit) -> TDMUnit:
 	var nearest: TDMUnit = null
@@ -286,6 +469,8 @@ func _nearest_enemy(unit: TDMUnit) -> TDMUnit:
 
 func _on_unit_eliminated(victim: TDMUnit, killer: TDMUnit) -> void:
 	victim.deaths += 1
+	_spawn_death_effect(victim.global_position, victim.team)
+	_play_tone(death_sfx, 185.0, 0.22, 0.65)
 	victim.set_alive(false)
 	killer.kills += 1
 	for helper in victim.hit_by:
@@ -314,13 +499,19 @@ func _respawn_player() -> void:
 func _end_round(winner: String) -> void:
 	round_live = false
 	firing = false
-	hud_status.text = winner + (" TEAM WINS!" if winner != "Draw" else " — DRAW") + "    Press Enter to restart"
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	end_title.text = winner + (" TEAM WINS!" if winner != "Draw" else " — DRAW")
+	end_subtitle.text = "RED  %d     —     BLUE  %d" % [red_score, blue_score]
+	end_overlay.visible = true
 
 func _restart_round() -> void:
 	red_score = 0
 	blue_score = 0
 	time_left = ROUND_LENGTH
 	round_live = true
+	start_overlay.visible = false
+	end_overlay.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	for unit in units:
 		if is_instance_valid(unit):
 			unit.health = 100.0
@@ -330,29 +521,49 @@ func _restart_round() -> void:
 			unit.hit_by.clear()
 			unit.set_alive(true)
 			unit.position = Vector3(-45 if unit.team == "Red" else 43, 0, random.randf_range(-20, 20))
+			unit.velocity = Vector3.ZERO
 	player_respawn_left = -1.0
 	bot_respawn_times.clear()
+	bot_fire_times.clear()
+	for bot in bots:
+		bot_fire_times[bot] = random.randf_range(0.2, 1.8)
+
+func _start_match() -> void:
+	_start_match_state()
+
+func _start_match_state() -> void:
+	start_overlay.visible = false
+	end_overlay.visible = false
+	round_live = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _build_hud() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(root)
-	hud_score = _label(root, Vector2(430, 42), Vector2(425, 15), "RED  0       10:00       0  BLUE", 21, Color.WHITE)
-	hud_status = _label(root, Vector2(520, 34), Vector2(380, 62), "5v5 TEAM DEATHMATCH  •  FIRST TO 40", 16, Color(0.84, 0.9, 0.94))
-	hud_ammo = _label(root, Vector2(270, 65), Vector2(990, 625), "AR-4\n30 / 120  •  R reload", 19, Color.WHITE)
-	hud_health = _label(root, Vector2(250, 36), Vector2(25, 650), "HEALTH  100", 18, Color.WHITE)
-	hud_feed = _label(root, Vector2(460, 42), Vector2(410, 108), "", 16, Color(1.0, 0.75, 0.55))
-	hud_board = _label(root, Vector2(480, 340), Vector2(400, 190), "", 16, Color.WHITE)
+	hud_red_score = _label(root, Vector2(150, 58), Vector2(420, 14), "RED  0", 26, Color("ff6a62"), true)
+	hud_timer = _label(root, Vector2(150, 58), Vector2(565, 14), "10:00", 25, Color.WHITE, true)
+	hud_blue_score = _label(root, Vector2(150, 58), Vector2(710, 14), "0  BLUE", 26, Color("70aaff"), true)
+	for score_label in [hud_red_score, hud_timer, hud_blue_score]:
+		score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_status = _label(root, Vector2(520, 30), Vector2(380, 75), "5v5 TEAM DEATHMATCH  •  FIRST TO 40", 15, Color(0.84, 0.9, 0.94))
+	hud_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_ammo = _label(root, Vector2(250, 70), Vector2(1000, 625), "AR-4\n30 / 120  •  R reload", 18, Color.WHITE, true)
+	hud_health = _label(root, Vector2(235, 42), Vector2(25, 645), "HEALTH  100", 18, Color.WHITE, true)
+	hud_feed = _label(root, Vector2(500, 42), Vector2(390, 122), "", 19, Color(1.0, 0.81, 0.66), true)
+	hud_feed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_board = _label(root, Vector2(480, 340), Vector2(400, 185), "", 16, Color.WHITE, true)
 	hud_board.visible = false
 	var crosshair := _label(root, Vector2(24, 24), Vector2(628, 345), "+", 22, Color.WHITE)
 	crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	crosshair.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	var hint := _label(root, Vector2(620, 28), Vector2(330, 682), "WASD move   Shift sprint   Space jump   1-3 weapons   R reload   Tab scoreboard   Esc mouse", 13, Color(0.72, 0.79, 0.83))
+	var hint := _label(root, Vector2(820, 28), Vector2(230, 682), "WASD move   Shift sprint   Space jump   1-3 weapons   R reload   Tab scoreboard   Esc mouse", 12, Color(0.72, 0.79, 0.83))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-func _label(parent: Control, size: Vector2, position: Vector2, text: String, font_size: int, color: Color) -> Label:
+func _label(parent: Control, size: Vector2, position: Vector2, text: String, font_size: int, color: Color, boxed: bool = false) -> Label:
 	var label := Label.new()
 	label.position = position
 	label.size = size
@@ -362,12 +573,89 @@ func _label(parent: Control, size: Vector2, position: Vector2, text: String, fon
 	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	label.add_theme_constant_override("shadow_offset_x", 2)
 	label.add_theme_constant_override("shadow_offset_y", 2)
+	if boxed:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.035, 0.055, 0.07, 0.82)
+		style.corner_radius_top_left = 9
+		style.corner_radius_top_right = 9
+		style.corner_radius_bottom_left = 9
+		style.corner_radius_bottom_right = 9
+		style.content_margin_left = 12
+		style.content_margin_right = 12
+		style.content_margin_top = 7
+		style.content_margin_bottom = 7
+		label.add_theme_stylebox_override("normal", style)
 	parent.add_child(label)
 	return label
 
+func _make_overlay(title_text: String, subtitle_text: String, button_text: String, action: Callable) -> Control:
+	var overlay := Control.new()
+	overlay.name = title_text.replace(" ", "") + "Overlay"
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(overlay)
+	var shade := ColorRect.new()
+	shade.color = Color(0.015, 0.025, 0.04, 0.78)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.name = "Panel"
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -250
+	panel.offset_right = 250
+	panel.offset_top = -190
+	panel.offset_bottom = 190
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.055, 0.08, 0.105, 0.98)
+	panel_style.border_color = Color(0.24, 0.36, 0.43)
+	panel_style.set_border_width_all(2)
+	panel_style.set_corner_radius_all(16)
+	panel_style.content_margin_left = 30
+	panel_style.content_margin_right = 30
+	panel_style.content_margin_top = 24
+	panel_style.content_margin_bottom = 24
+	panel.add_theme_stylebox_override("panel", panel_style)
+	overlay.add_child(panel)
+	var content := VBoxContainer.new()
+	content.name = "Content"
+	content.add_theme_constant_override("separation", 20)
+	panel.add_child(content)
+	var title := Label.new()
+	title.name = "Title"
+	title.text = title_text
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 42)
+	title.add_theme_color_override("font_color", Color("e9f2f5"))
+	content.add_child(title)
+	var subtitle := Label.new()
+	subtitle.name = "Subtitle"
+	subtitle.text = subtitle_text
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 19)
+	subtitle.add_theme_color_override("font_color", Color("a9bdc7"))
+	content.add_child(subtitle)
+	var button := Button.new()
+	button.text = button_text
+	button.custom_minimum_size = Vector2(220, 52)
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	button.add_theme_font_size_override("font_size", 19)
+	button.pressed.connect(action)
+	content.add_child(button)
+	var note := Label.new()
+	note.text = "WASD move  •  Shift sprint  •  Space jump\nMouse aim and fire  •  R reload  •  1–3 change weapon"
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.add_theme_font_size_override("font_size", 14)
+	note.add_theme_color_override("font_color", Color("8196a2"))
+	content.add_child(note)
+	return overlay
+
 func _update_hud() -> void:
-	if not hud_score: return
-	hud_score.text = "RED  %d       %02d:%02d       %d  BLUE" % [red_score, int(time_left) / 60, int(time_left) % 60, blue_score]
+	if not hud_red_score: return
+	hud_red_score.text = "RED  %d" % red_score
+	hud_blue_score.text = "%d  BLUE" % blue_score
+	hud_timer.text = "%02d:%02d" % [int(time_left) / 60, int(time_left) % 60]
 	if round_live:
 		hud_status.text = "5v5 TEAM DEATHMATCH  •  FIRST TO 40"
 	if player and player.health > 0:
@@ -377,7 +665,7 @@ func _update_hud() -> void:
 	var gun: Dictionary = WEAPONS[current_weapon]
 	hud_ammo.text = "%s%s\n%d / %d  •  R reload" % [gun.name, "  •  RELOADING" if reloading else "", ammo[current_weapon], reserves[current_weapon]]
 	hud_feed.text = feed_text
-	var rows := ["PLAYER                     K    TEAM"]
+	var rows := ["PLAYER                   K     D     A    TEAM"]
 	for unit in units:
 		if is_instance_valid(unit):
 			rows.append("%-20s %2d    %2d    %2d   %s" % [unit.display_name, unit.kills, unit.deaths, unit.assists, unit.team])
