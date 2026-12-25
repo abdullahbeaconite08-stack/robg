@@ -19,6 +19,7 @@ var player: CharacterBody3D
 var camera: Camera3D
 var viewmodel: Node3D
 var view_muzzle_light: OmniLight3D
+var view_muzzle_flash: MeshInstance3D
 var units: Array[CharacterBody3D] = []
 var bots: Array[CharacterBody3D] = []
 var state: Dictionary = {}
@@ -430,8 +431,10 @@ func _fire_player() -> void:
 	screen_shake = 0.035
 	viewmodel.position.z = -0.48
 	view_muzzle_light.visible = true
+	view_muzzle_flash.visible = true
 	get_tree().create_timer(0.045).timeout.connect(func():
 		if is_instance_valid(view_muzzle_light): view_muzzle_light.visible = false
+		if is_instance_valid(view_muzzle_flash): view_muzzle_flash.visible = false
 	)
 	_play_tone(shoot_sfx, rng.randf_range(95.0, 138.0), 0.07, 0.62)
 	var origin := camera.global_position
@@ -525,6 +528,18 @@ func _add_feed(text: String) -> void:
 		kill_feed.pop_back()
 
 func _spawn_bot_muzzle(unit: CharacterBody3D) -> void:
+	var flash := MeshInstance3D.new()
+	var flash_mesh := SphereMesh.new()
+	flash_mesh.radius = 0.09
+	flash_mesh.height = 0.18
+	flash_mesh.radial_segments = 6
+	flash_mesh.rings = 3
+	flash.mesh = flash_mesh
+	flash.scale = Vector3(1.0, 0.8, 1.8)
+	flash.position = unit.global_position + Vector3(0, 1.35, 0) - unit.global_transform.basis.z * 0.72
+	flash.material_override = _make_material(Color("ffcc72") if state[unit].team == "RED" else Color("a8d9ff"), true)
+	add_child(flash)
+	get_tree().create_timer(0.055).timeout.connect(flash.queue_free)
 	var flare := OmniLight3D.new()
 	flare.position = unit.global_position + Vector3(0, 1.35, 0) - unit.global_transform.basis.z * 0.6
 	flare.light_color = Color("ff9b52") if state[unit].team == "RED" else Color("62b6ff")
@@ -748,7 +763,7 @@ func _build_character(unit: CharacterBody3D, team: String, display_name: String)
 	var torso := Node3D.new()
 	torso.position.y = 1.08
 	root.add_child(torso)
-	_add_model_box(torso, Vector3(0.66, 0.74, 0.38), Vector3.ZERO, team_color, "TeamShirt")
+	_add_capsule_part(torso, Vector3(0.66, 0.74, 0.38), Vector3.ZERO, team_color, "TeamShirt")
 	_add_model_box(torso, Vector3(0.42, 0.32, 0.08), Vector3(0, 0.12, -0.23), Color("303940"), "ChestVest")
 	_add_model_box(torso, Vector3(0.56, 0.12, 0.39), Vector3(0, -0.33, 0), Color("151b20"), "Belt")
 	_add_model_box(torso, Vector3(0.15, 0.18, 0.1), Vector3(-0.19, -0.2, -0.24), Color("b99455"), "LeftPouch")
@@ -758,14 +773,14 @@ func _build_character(unit: CharacterBody3D, team: String, display_name: String)
 		var arm := Node3D.new()
 		arm.position = Vector3(float(side) * 0.43, 1.35, 0)
 		root.add_child(arm)
-		_add_model_box(arm, Vector3(0.23, 0.67, 0.27), Vector3(0, -0.28, 0), team_color.darkened(0.12), "Sleeve")
-		_add_model_box(arm, Vector3(0.25, 0.19, 0.27), Vector3(0, -0.68, -0.01), skin.darkened(0.12), "Glove")
-		_add_model_box(arm, Vector3(0.29, 0.2, 0.31), Vector3(0, -0.02, 0), team_color.lightened(0.08), "ShoulderPad")
+		_add_capsule_part(arm, Vector3(0.23, 0.67, 0.27), Vector3(0, -0.28, 0), team_color.darkened(0.12), "Sleeve")
+		_add_capsule_part(arm, Vector3(0.25, 0.19, 0.27), Vector3(0, -0.68, -0.01), skin.darkened(0.12), "Glove")
+		_add_capsule_part(arm, Vector3(0.29, 0.2, 0.31), Vector3(0, -0.02, 0), team_color.lightened(0.08), "ShoulderPad")
 		limbs["arm_left" if side < 0 else "arm_right"] = arm
 		var leg := Node3D.new()
 		leg.position = Vector3(float(side) * 0.18, 0.75, 0)
 		root.add_child(leg)
-		_add_model_box(leg, Vector3(0.28, 0.68, 0.32), Vector3(0, -0.32, 0), Color("303840"), "DarkPants")
+		_add_capsule_part(leg, Vector3(0.28, 0.68, 0.32), Vector3(0, -0.32, 0), Color("303840"), "DarkPants")
 		_add_model_box(leg, Vector3(0.3, 0.2, 0.4), Vector3(0, -0.66, -0.04), Color("171d21"), "Boot")
 		limbs["leg_left" if side < 0 else "leg_right"] = leg
 	var head := MeshInstance3D.new()
@@ -813,6 +828,21 @@ func _add_model_box(parent: Node3D, size: Vector3, position: Vector3, color: Col
 	var box := BoxMesh.new()
 	box.size = size
 	mesh_node.mesh = box
+	mesh_node.position = position
+	mesh_node.material_override = _make_material(color)
+	parent.add_child(mesh_node)
+	return mesh_node
+
+func _add_capsule_part(parent: Node3D, size: Vector3, position: Vector3, color: Color, label: String) -> MeshInstance3D:
+	var mesh_node := MeshInstance3D.new()
+	mesh_node.name = label
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.5
+	capsule.height = 1.5
+	capsule.radial_segments = 7
+	capsule.rings = 3
+	mesh_node.mesh = capsule
+	mesh_node.scale = Vector3(size.x, size.y / capsule.height, size.z)
 	mesh_node.position = position
 	mesh_node.material_override = _make_material(color)
 	parent.add_child(mesh_node)
@@ -869,6 +899,19 @@ func _build_viewmodel() -> void:
 	view_muzzle_light.omni_range = 4.0
 	view_muzzle_light.visible = false
 	viewmodel.add_child(view_muzzle_light)
+	view_muzzle_flash = MeshInstance3D.new()
+	view_muzzle_flash.name = "MuzzleFlash"
+	var flash_mesh := SphereMesh.new()
+	flash_mesh.radius = 0.075
+	flash_mesh.height = 0.15
+	flash_mesh.radial_segments = 6
+	flash_mesh.rings = 3
+	view_muzzle_flash.mesh = flash_mesh
+	view_muzzle_flash.position = Vector3(0, 0, -0.98)
+	view_muzzle_flash.scale = Vector3(1.0, 0.8, 1.7)
+	view_muzzle_flash.material_override = _make_material(Color("ffd27c"), true)
+	view_muzzle_flash.visible = false
+	viewmodel.add_child(view_muzzle_flash)
 
 func _add_view_box(size: Vector3, position: Vector3, color: Color, label: String) -> void:
 	var mesh_node := MeshInstance3D.new()
