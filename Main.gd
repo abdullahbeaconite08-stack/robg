@@ -798,6 +798,11 @@ func _build_map() -> void:
 	ground_material.uv1_scale = Vector3(5, 5, 1)
 	ground_material.roughness = 0.94
 	ground.material_override = ground_material
+	# High-contrast team markings make the two halves readable from the spawn lanes.
+	_add_box("RedLaneStripe", Vector3(0.28, 0.035, 28), Vector3(-35.5, 0.035, 0), Color("e04d48"), false, false)
+	_add_box("BlueLaneStripe", Vector3(0.28, 0.035, 28), Vector3(35.5, 0.035, 0), Color("4b91ed"), false, false)
+	_add_box("CenterSafetyStripeA", Vector3(0.22, 0.035, 18), Vector3(-1.1, 0.035, 0), Color("d8aa45"), false, false)
+	_add_box("CenterSafetyStripeB", Vector3(0.22, 0.035, 18), Vector3(1.1, 0.035, 0), Color("d8aa45"), false, false)
 	_add_box("NorthBoundary", Vector3(90, 8, 1.2), Vector3(0, 4, -45), Color("53636b"))
 	_add_box("SouthBoundary", Vector3(90, 8, 1.2), Vector3(0, 4, 45), Color("53636b"))
 	_add_box("WestBoundary", Vector3(1.2, 8, 90), Vector3(-45, 4, 0), Color("53636b"))
@@ -829,11 +834,28 @@ func _build_map() -> void:
 	_add_shipping_container("BlueCargo", Vector3(13, 1.5, 26), Color("263e59"), false)
 	_add_shipping_container("GreenCargo", Vector3(1, 1.5, -30), Color("435348"), true)
 	_add_shipping_container("StackedCargo", Vector3(1, 4.55, -30), Color("354851"), false)
+	# Add bold, lit team boards above the team-side buildings as clear landmarks.
+	_add_team_sign("RED DEPOT", Vector3(-23, 4.7, 5.45), Color("cf3f3b"))
+	_add_team_sign("BLUE DEPOT", Vector3(23, 4.7, 5.45), Color("3478d2"))
 	_create_explosive_barrel(Vector3(-7, 0.62, 24))
 	_create_explosive_barrel(Vector3(7, 0.62, -24))
 	_add_warehouse_detail(Vector3(-23, 0, 0))
 	_add_warehouse_detail(Vector3(23, 0, 0))
 	_build_clouds()
+
+func _add_team_sign(text_value: String, position: Vector3, team_color: Color) -> void:
+	var board := _add_box(text_value.replace(" ", "") + "Board", Vector3(6.6, 0.95, 0.2), position, Color("17232c"), false, false)
+	board.material_override = _make_material(team_color.darkened(0.28))
+	var sign_label := Label3D.new()
+	sign_label.name = text_value.replace(" ", "") + "Label"
+	sign_label.text = text_value
+	sign_label.position = position + Vector3(0, -0.02, -0.13)
+	sign_label.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	sign_label.font_size = 44
+	sign_label.pixel_size = 0.012
+	sign_label.modulate = Color("fff4dc")
+	sign_label.outline_size = 8
+	add_child(sign_label)
 
 func _make_grid_texture() -> ImageTexture:
 	var image := Image.create(128, 128, false, Image.FORMAT_RGBA8)
@@ -1419,7 +1441,8 @@ func _make_menu(title_text: String, subtitle_text: String, button_text: String, 
 	overlay.name = title_text.replace(" ", "") + "Menu"
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var shade := ColorRect.new()
-	shade.color = Color(0.015, 0.025, 0.04, 0.84)
+	# Keep the live arena visible behind the menu so pause does not look like a black screen.
+	shade.color = Color(0.015, 0.025, 0.04, 0.62)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.add_child(shade)
 	var card := PanelContainer.new()
