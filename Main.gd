@@ -227,8 +227,11 @@ func _process(delta: float) -> void:
 		var target_arm := 2.25 if aiming else 3.2
 		spring_arm.spring_length = lerpf(spring_arm.spring_length, target_arm if third_person else 0.0, smooth)
 		spring_arm.position.x = lerpf(spring_arm.position.x, 0.82 if third_person else 0.0, smooth)
+		# The arm extends along local -Z. Turn it around in third person so it
+		# sits behind the player, then compensate on the camera to keep aiming forward.
+		spring_arm.rotation.y = PI if third_person else 0.0
 		camera.position = camera.position.lerp(Vector3.ZERO, smooth)
-		camera.rotation = Vector3.ZERO
+		camera.rotation = Vector3(0.0, PI if third_person else 0.0, 0.0)
 	camera.fov = lerpf(camera.fov, 55.0 if aiming else 75.0, 1.0 - exp(-delta * 11.0))
 	if viewmodel:
 		var target_view_position := Vector3(0.02, -0.12, -0.42) if aiming else Vector3(0.32, -0.28 + bob * 0.5, -0.62)
