@@ -1038,6 +1038,10 @@ func _build_clouds() -> void:
 
 func _build_teams() -> void:
 	player = _create_unit("RED", true, "Red Player", Vector3(-34, 0, 0))
+	# Face out from the red spawn toward mid-map instead of into a nearby teammate.
+	yaw_now = -PI * 0.5
+	yaw_goal = yaw_now
+	player.rotation.y = yaw_now
 	for index in range(4):
 		_create_unit("RED", false, "Red Bot %d" % (index + 1), Vector3(-34, 0, -10 + index * 6.5))
 	for index in range(5):
