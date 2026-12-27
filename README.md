@@ -1,10 +1,10 @@
-# ROBG — Godot 4.6 tactical TDM
+# ROBG — Godot 4.8 tactical TDM
 
-ROBG is an offline RED vs BLUE team deathmatch game with one player and nine bots. The goal is first to 40 kills within the 10 minute match. The project uses the Compatibility renderer and procedural content, with no downloaded assets.
+ROBG is an offline RED vs BLUE team deathmatch game with one player and nine bots. The goal is first to 40 kills within the 10 minute match. This project was opened and run with Godot 4.8 using the Compatibility renderer and procedural content, with no downloaded assets.
 
 ## Run the game
 
-1. Open `C:/Users/DELL/Documents/new-game-project/robg-main` in the Godot Project Manager.
+1. Open `C:/Users/DELL/Documents/new-game-project/robg-main` in the Godot 4.8 Project Manager.
 2. Select **ROBG**, then click **Edit**.
 3. Press **F5** (Run Project).
 4. Click **PLAY** in the start menu. Use the camera button to choose first person or third person before starting.
