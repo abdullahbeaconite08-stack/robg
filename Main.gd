@@ -817,7 +817,7 @@ func _build_map() -> void:
 		[Vector3(5, 3, 5), Vector3(-20, 1.5, -19)], [Vector3(5, 3, 5), Vector3(-20, 1.5, 19)],
 		[Vector3(5, 3, 5), Vector3(20, 1.5, -19)], [Vector3(5, 3, 5), Vector3(20, 1.5, 19)],
 		[Vector3(7, 2.6, 3), Vector3(-8, 1.3, -15)], [Vector3(7, 2.6, 3), Vector3(8, 1.3, 15)],
-		[Vector3(3, 3.2, 8), Vector3(-30, 1.6, 0)], [Vector3(3, 3.2, 8), Vector3(30, 1.6, 0)],
+		[Vector3(3, 3.2, 8), Vector3(-30, 1.6, 14)], [Vector3(3, 3.2, 8), Vector3(30, 1.6, 0)],
 		[Vector3(6, 2, 4), Vector3(-9, 1, 28)], [Vector3(6, 2, 4), Vector3(9, 1, -28)],
 	]
 	for index in range(crate_specs.size()):
@@ -1040,7 +1040,7 @@ func _build_clouds() -> void:
 			add_child(cloud)
 
 func _build_teams() -> void:
-	player = _create_unit("RED", true, "Red Player", Vector3(-34, 0, 0))
+	player = _create_unit("RED", true, "Red Player", Vector3(-39, 0, 0))
 	# Face out from the red spawn toward mid-map instead of into a nearby teammate.
 	yaw_now = -PI * 0.5
 	yaw_goal = yaw_now
