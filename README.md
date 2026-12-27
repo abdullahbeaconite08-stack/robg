@@ -1,28 +1,29 @@
-# ROBG — standalone Godot 4 Team Deathmatch
+# ROBG — Godot 4.6 tactical TDM
 
-This is the local Godot project. It runs on your PC and does not need Roblox Studio, Roblox, addons, or downloaded assets. The map, characters, interface, effects, and sound tones are made by the project code.
+ROBG is an offline RED vs BLUE team deathmatch game with one player and nine bots. The goal is first to 40 kills within the 10 minute match. The project uses the Compatibility renderer and procedural content, with no downloaded assets.
 
-## Open and play
+## Run the game
 
-1. Open **Godot 4.5 or newer**.
-2. In the Project Manager, click **Import**.
-3. Select this folder and choose `project.godot`.
-4. Open the project, then press **F6** to run `main.tscn` (or **F5** to run the configured main scene).
-5. Click **PLAY**. The mouse is captured for aiming; press **Esc** to release or capture it again.
+1. Open `C:/Users/DELL/Documents/new-game-project/robg-main` in the Godot Project Manager.
+2. Select **ROBG**, then click **Edit**.
+3. Press **F5** (Run Project).
+4. Click **PLAY** in the start menu. Use the camera button to choose first person or third person before starting.
 
 ## Controls
 
-- **W A S D** move; **Shift** sprint; **Space** jump; **C** crouch
-- **Mouse** aim; **left click** fire; **R** reload
-- **1**, **2**, **3** select rifle, SMG, or marksman rifle
-- **Tab** show scoreboard; **Esc** release/capture mouse
+- **W A S D** move; **Shift** sprint; **Space** jump; **C** toggle crouch
+- **Mouse** look; **Right mouse** hold to aim; **Left mouse** hold to fire
+- **V** switch first/third person; **1** AK (30 round magazine); **2** SMG (25 round magazine)
+- **R** reload; **Tab** scoreboard; **Esc** pause/resume
 
-## Match
-
-RED vs BLUE, five players per team including you, with bots filling both teams. First to 40 kills wins; the match ends after 10 minutes if neither team reaches 40. Players respawn after three seconds.
+The menu has Low, Medium, and High graphics presets. Medium is selected initially. Low disables dynamic shadows and hides the procedural clouds; High increases shadow distance and antialiasing.
 
 ## Project files
 
-- `project.godot` sets `main.tscn` as the main scene.
-- `main.tscn` contains the environment, warm shadowed sun, and the `Main.gd` script node.
-- `Main.gd` contains the player, bots, combat, procedural map, effects, sound, and interface code.
+- `project.godot` selects the Compatibility renderer and `main.tscn` as the startup scene.
+- `main.tscn` sets up the procedural sky, fog, sunlight, shadows, and game root.
+- `Main.gd` builds and runs the arena, teams, player, bots, camera, weapons, combat, menus, HUD, and sound.
+- `unit.gd` is retained from the original project; the current game creates units in `Main.gd`.
+
+The bots use local grid pathfinding and line-of-sight raycasts. This build does not include LAN or Internet multiplayer. Performance on the target Intel HD 520 hardware has not been measured.
+
